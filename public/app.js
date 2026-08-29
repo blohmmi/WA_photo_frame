@@ -12,9 +12,9 @@ const OBNOVA_SEZNAMU_MS = 60 * 1000; // jak casto se stahuje novy seznam fotek z
 // ---------------------------------------------------------------------------
 // Stav aplikace
 // ---------------------------------------------------------------------------
-let vsechnyPolozky = [];     // posledni seznam prijaty ze serveru (vse, co WhatsApp ma)
-let frontaZobrazeni = [];    // fronta polozek, ktere se maji postupne prehrat (zamichana)
-let jeVOkneOd = null;        // posledni znamy stav "jsme v case 13-17?" - pro detekci zmeny
+let vsechnyPolozky = [];     // posledni seznam prijaty ze serveru
+let frontaZobrazeni = [];    // fronta polozek k prehrani (zamichana)
+let jeVOkneOd = null;        // posledni znamy stav "jsme v case 13-17?"
 let aktivniVrstva = 0;       // index vrstvy (0 nebo 1), ktera je prave videt
 let casovac = null;          // handle na setTimeout mezi fotkami
 
@@ -24,22 +24,17 @@ const vrstvy = [document.getElementById("layer0"), document.getElementById("laye
 // Pomocne funkce pro cas
 // ---------------------------------------------------------------------------
 
-// Prevede "HH:MM" na pocet minut od pulnoci.
 function naMinuty(hhmm) {
   const [h, m] = hhmm.split(":").map(Number);
   return h * 60 + m;
 }
 
-// Je prave ted (lokalni cas telefonu) v okne OKNO_START - OKNO_KONEC?
 function jsmeVOkne() {
   const ted = new Date();
   const tedMinuty = ted.getHours() * 60 + ted.getMinutes();
-  const start = naMinuty(OKNO_START);
-  const konec = naMinuty(OKNO_KONEC);
-  return tedMinuty >= start && tedMinuty <= konec;
+  return tedMinuty >= naMinuty(OKNO_START) && tedMinuty <= naMinuty(OKNO_KONEC);
 }
 
-// Byl soubor vytvoren dnes (podle lokalniho data telefonu)?
 function jeDnes(datumString) {
   const datumSouboru = new Date(datumString);
   const ted = new Date();
@@ -50,7 +45,6 @@ function jeDnes(datumString) {
   );
 }
 
-// Fisher-Yates zamichani pole (nemeni puvodni pole, vraci novou kopii).
 function zamichej(pole) {
   const kopie = pole.slice();
   for (let i = kopie.length - 1; i > 0; i--) {
@@ -61,15 +55,13 @@ function zamichej(pole) {
 }
 
 // ---------------------------------------------------------------------------
-// Sestaveni fronty k prehrani podle aktualnich pravidel (cas, dnesni datum)
+// Sestaveni fronty k prehrani
 // ---------------------------------------------------------------------------
 function sestavFrontu() {
   if (vsechnyPolozky.length === 0) return [];
 
   if (jsmeVOkne()) {
     const dnesni = vsechnyPolozky.filter((p) => jeDnes(p.createdAt));
-    // Pokud v okne 13-17 nejsou zadne dnesni fotky, obrazovka nesmi zustat
-    // prazdna - pouzijeme vsechny fotky jako zalozni reseni.
     if (dnesni.length > 0) return zamichej(dnesni);
     return zamichej(vsechnyPolozky);
   }
@@ -77,8 +69,6 @@ function sestavFrontu() {
   return zamichej(vsechnyPolozky);
 }
 
-// Vrati dalsi polozku k zobrazeni. Kdyz je fronta prazdna, znovu ji sestavi
-// (cimz se zaroven zohledni pripadny novy seznam ze serveru).
 function dalsiPolozka() {
   if (frontaZobrazeni.length === 0) {
     frontaZobrazeni = sestavFrontu();
@@ -96,14 +86,10 @@ async function nactiSeznamZeSeveru() {
     if (!odpoved.ok) throw new Error("Server vratil chybu " + odpoved.status);
     vsechnyPolozky = await odpoved.json();
   } catch (chyba) {
-    // Chybu jen zalogujeme - bezici slideshow se nesmi prerusit. Zkusime to
-    // znovu pri dalsim pravidelnem obnoveni.
     console.error("Nepodarilo se nacist seznam fotek, zkusim to znovu za chvili:", chyba);
   }
 }
 
-// Kontrola, jestli se zmenil stav "jsme v okne 13-17" - pokud ano, fronta se
-// zahodi, aby se zmena projevila hned a ne az za dlouho.
 function zkontrolujZmenuOkna() {
   const ted = jsmeVOkne();
   if (jeVOkneOd !== null && ted !== jeVOkneOd) {
@@ -121,7 +107,6 @@ async function pravidelnaAktualizace() {
 // Vykreslovani (crossfade mezi dvema vrstvami)
 // ---------------------------------------------------------------------------
 
-// Vycisti obsah vrstvy a zastavi pripadne prehravane video (aby neblo na pozadi).
 function vycistiVrstvu(vrstva) {
   const video = vrstva.querySelector("video");
   if (video) {
@@ -137,47 +122,53 @@ function zobrazPolozku(polozka) {
 
   vycistiVrstvu(novaVrstva);
 
-  let element;
+  // Prechod se spusti az ve chvili, kdy je obsah opravdu pripraveny.
+  function dokonciPrechod() {
+    void novaVrstva.offsetWidth;
+
+    novaVrstva.classList.add("visible");
+    staraVrstva.classList.remove("visible");
+
+    aktivniVrstva = 1 - aktivniVrstva;
+
+    setTimeout(() => vycistiVrstvu(staraVrstva), 1000);
+
+    if (polozka.type === "image") {
+      if (casovac) clearTimeout(casovac);
+      casovac = setTimeout(naslednujiciKrok, INTERVAL_SEKUND * 1000);
+    }
+    // U videa zadny casovac - dalsi krok prijde udalosti "ended".
+  }
+
   if (polozka.type === "video") {
-    element = document.createElement("video");
+    const element = document.createElement("video");
     element.src = polozka.url;
     element.autoplay = true;
     element.muted = false;
     element.playsInline = true;
     element.addEventListener("ended", naslednujiciKrok);
     element.addEventListener("error", () => setTimeout(naslednujiciKrok, 1000));
+    novaVrstva.appendChild(element);
+    dokonciPrechod();
   } else {
-    element = document.createElement("img");
-    element.src = polozka.url;
-    element.alt = "";
-    element.addEventListener("error", () => setTimeout(naslednujiciKrok, 1000));
+    // Obrazek nejprve nacteme do pameti a teprve po dokonceni ho zobrazime.
+    // Bez toho by se prolnula jeste prazdna vrstva - odtud cerna obrazovka.
+    const predNacteni = new Image();
+    predNacteni.onload = () => {
+      const element = document.createElement("img");
+      element.src = polozka.url;
+      element.alt = "";
+      novaVrstva.appendChild(element);
+      dokonciPrechod();
+    };
+    predNacteni.onerror = () => setTimeout(naslednujiciKrok, 1000);
+    predNacteni.src = polozka.url;
   }
-
-  novaVrstva.appendChild(element);
-
-  // Vynuti prekresleni, aby prechod opacity opravdu zacal od 0.
-  void novaVrstva.offsetWidth;
-
-  novaVrstva.classList.add("visible");
-  staraVrstva.classList.remove("visible");
-
-  aktivniVrstva = 1 - aktivniVrstva;
-
-  // Stara vrstva se po dokonceni prechodu vycisti (uvolni pamet, zastavi video).
-  setTimeout(() => vycistiVrstvu(staraVrstva), 1000);
-
-  if (polozka.type === "image") {
-    if (casovac) clearTimeout(casovac);
-    casovac = setTimeout(naslednujiciKrok, INTERVAL_SEKUND * 1000);
-  }
-  // U videa zadny casovac nenastavujeme - dalsi krok prijde az udalosti "ended".
 }
 
 function naslednujiciKrok() {
   const polozka = dalsiPolozka();
   if (!polozka) {
-    // Zadna data k zobrazeni (WhatsApp jeste nema zadne fotky/video) -
-    // zkusime to znovu za chvili, aby obrazovka nezustala natrvalo prazdna.
     if (casovac) clearTimeout(casovac);
     casovac = setTimeout(naslednujiciKrok, 5000);
     return;
@@ -186,62 +177,35 @@ function naslednujiciKrok() {
 }
 
 // ---------------------------------------------------------------------------
-// Start aplikace
+// Udrzeni stranky zive
 // ---------------------------------------------------------------------------
-async function start() {
-  await pravidelnaAktualizace();
-  setInterval(pravidelnaAktualizace, OBNOVA_SEZNAMU_MS);
-  naslednujiciKrok();
-}
-
-// Po probuzeni telefonu ze spanku / navratu do prohlizece hned obnovime data,
-// aby se co nejdriv projevily nove prijate fotky.
-document.addEventListener("visibilitychange", () => {
-  if (document.visibilityState === "visible") {
-    pravidelnaAktualizace();
-  }
-});
-
-start();
-
-// --- Udrzeni stranky zive (proti uspavani Chrome) ---
-
-// 1) Wake Lock API - zabrani prohlizeci uspat stranku a zhasnout displej
 let wakeLock = null;
 
 async function ziskejWakeLock() {
   try {
     if ("wakeLock" in navigator) {
       wakeLock = await navigator.wakeLock.request("screen");
-      console.log("Wake lock aktivni");
     }
   } catch (e) {
     console.log("Wake lock se nepodarilo ziskat:", e);
   }
 }
 
-ziskejWakeLock();
-
-// 2) Pri navratu na stranku obnov wake lock a vynut prekresleni
 document.addEventListener("visibilitychange", () => {
   if (document.visibilityState === "visible") {
     ziskejWakeLock();
-    vynutPrekresleni();
+    pravidelnaAktualizace();
   }
 });
 
-// 3) Vynucene prekresleni - donuti Chrome stranku znovu vykreslit
-function vynutPrekresleni() {
-  const stage = document.getElementById("stage");
-  if (!stage) return;
-  stage.style.display = "none";
-  void stage.offsetHeight; // vynuti reflow
-  stage.style.display = "";
+// ---------------------------------------------------------------------------
+// Start aplikace
+// ---------------------------------------------------------------------------
+async function start() {
+  ziskejWakeLock();
+  await pravidelnaAktualizace();
+  setInterval(pravidelnaAktualizace, OBNOVA_SEZNAMU_MS);
+  naslednujiciKrok();
 }
 
-// 4) Pravidelne male prekresleni, aby Chrome stranku nepovazoval za necinnou
-setInterval(() => {
-  if (document.visibilityState === "visible") {
-    vynutPrekresleni();
-  }
-}, 30000);
+start();
