@@ -1,0 +1,12 @@
+{
+  "name": "rodinny-fotoramecek",
+  "version": "1.0.0",
+  "description": "Rodinny fotoramecek - slideshow z WhatsApp fotek a videi, bezi lokalne na telefonu v Termuxu",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "dependencies": {
+    "express": "^4.19.2"
+  }
+}
