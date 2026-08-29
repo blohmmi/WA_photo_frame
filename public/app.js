@@ -17,8 +17,12 @@ let frontaZobrazeni = [];    // fronta polozek k prehrani (zamichana)
 let jeVOkneOd = null;        // posledni znamy stav "jsme v case 13-17?"
 let aktivniVrstva = 0;       // index vrstvy (0 nebo 1), ktera je prave videt
 let casovac = null;          // handle na setTimeout mezi fotkami
+let poslednePocet = null;    // pocet polozek pri poslednim nacteni - pro detekci novych fotek
+let celkemVeFronte = 0;      // kolik polozek mela fronta pri sestaveni
+let poziceVeFronte = 0;      // kolikata polozka se prave zobrazuje
 
 const vrstvy = [document.getElementById("layer0"), document.getElementById("layer1")];
+const pocitadloEl = document.getElementById("pocitadlo");
 
 // ---------------------------------------------------------------------------
 // Pomocne funkce pro cas
@@ -72,8 +76,11 @@ function sestavFrontu() {
 function dalsiPolozka() {
   if (frontaZobrazeni.length === 0) {
     frontaZobrazeni = sestavFrontu();
+    celkemVeFronte = frontaZobrazeni.length;
+    poziceVeFronte = 0;
   }
   if (frontaZobrazeni.length === 0) return null;
+  poziceVeFronte++;
   return frontaZobrazeni.shift();
 }
 
@@ -96,11 +103,28 @@ function zkontrolujZmenuOkna() {
     frontaZobrazeni = [];
   }
   jeVOkneOd = ted;
+
+  // Pribyla nova fotka? Zahodime frontu, aby se zaradila hned
+  // a necekalo se na dojeti cele stavajici fronty.
+  if (poslednePocet !== null && vsechnyPolozky.length !== poslednePocet) {
+    frontaZobrazeni = [];
+  }
+  poslednePocet = vsechnyPolozky.length;
 }
 
 async function pravidelnaAktualizace() {
   await nactiSeznamZeSeveru();
   zkontrolujZmenuOkna();
+}
+
+// ---------------------------------------------------------------------------
+// Pocitadlo v pravem dolnim rohu
+// ---------------------------------------------------------------------------
+// V okne 13-17 ukazuje pozici mezi dnesnimi, jinak mezi vsemi.
+function aktualizujPocitadlo() {
+  if (!pocitadloEl || celkemVeFronte === 0) return;
+  const popisek = jsmeVOkne() ? "nové" : "celkem";
+  pocitadloEl.textContent = poziceVeFronte + "/" + celkemVeFronte + " " + popisek;
 }
 
 // ---------------------------------------------------------------------------
@@ -130,6 +154,7 @@ function zobrazPolozku(polozka) {
     staraVrstva.classList.remove("visible");
 
     aktivniVrstva = 1 - aktivniVrstva;
+    aktualizujPocitadlo();
 
     setTimeout(() => vycistiVrstvu(staraVrstva), 1000);
 
