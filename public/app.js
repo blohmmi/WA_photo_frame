@@ -203,3 +203,45 @@ document.addEventListener("visibilitychange", () => {
 });
 
 start();
+
+// --- Udrzeni stranky zive (proti uspavani Chrome) ---
+
+// 1) Wake Lock API - zabrani prohlizeci uspat stranku a zhasnout displej
+let wakeLock = null;
+
+async function ziskejWakeLock() {
+  try {
+    if ("wakeLock" in navigator) {
+      wakeLock = await navigator.wakeLock.request("screen");
+      console.log("Wake lock aktivni");
+    }
+  } catch (e) {
+    console.log("Wake lock se nepodarilo ziskat:", e);
+  }
+}
+
+ziskejWakeLock();
+
+// 2) Pri navratu na stranku obnov wake lock a vynut prekresleni
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "visible") {
+    ziskejWakeLock();
+    vynutPrekresleni();
+  }
+});
+
+// 3) Vynucene prekresleni - donuti Chrome stranku znovu vykreslit
+function vynutPrekresleni() {
+  const stage = document.getElementById("stage");
+  if (!stage) return;
+  stage.style.display = "none";
+  void stage.offsetHeight; // vynuti reflow
+  stage.style.display = "";
+}
+
+// 4) Pravidelne male prekresleni, aby Chrome stranku nepovazoval za necinnou
+setInterval(() => {
+  if (document.visibilityState === "visible") {
+    vynutPrekresleni();
+  }
+}, 30000);
